@@ -1,11 +1,18 @@
+import os
+import json
+import asyncio
+from dotenv import load_dotenv
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 from database import SessionLocal
 from models import Kategori, Item
 
-app = FastAPI(title="API Koleksi Tanaman Hias")
+load_dotenv()
+MODE_TIRUAN = os.getenv("MODE_TIRUAN", "true").lower() == "true"
+
+app = FastAPI(title="API Koleksi Tanaman Hias + AI")
 
 app.add_middleware(
     CORSMiddleware,
@@ -28,6 +35,16 @@ class ItemPayload(BaseModel):
     namaLatin: str
     frekuensiSiram: str
     kebutuhanCahaya: str
+
+class SaranIn(BaseModel):
+    judul: str = Field(..., min_length=3, max_length=150)
+
+class SaranOut(BaseModel):
+    kategori: str
+    namaLatin: str
+    frekuensiSiram: str
+    kebutuhanCahaya: str
+    keyakinan: float = Field(..., ge=0.0, le=1.0)
 
 def serialize_item(item: Item):
     return {
@@ -94,3 +111,25 @@ def delete_item(item_id: int, db: Session = Depends(get_db)):
     db.delete(item)
     db.commit()
     return {"pesan": f"Item {item_id} berhasil dihapus"}
+
+@app.post("/ai/saran", response_model=SaranOut)
+async def saran_ai_tanaman(payload: SaranIn):
+    if MODE_TIRUAN:
+        await asyncio.sleep(2)
+        nama = payload.judul.lower()
+        if "kaktus" in nama:
+            hasil = {"kategori": "Kaktus", "namaLatin": "Cactaceae sp.", "frekuensiSiram": "1 kali seminggu", "kebutuhanCahaya": "Cahaya matahari langsung", "keyakinan": 0.9}
+        elif "pakis" in nama:
+            hasil = {"kategori": "Paku-pakuan", "namaLatin": "Nephrolepis sp.", "frekuensiSiram": "3 kali seminggu", "kebutuhanCahaya": "Teduh lembap", "keyakinan": 0.88}
+        elif "lidah" in nama or "sukulen" in nama:
+            hasil = {"kategori": "Sukulen", "namaLatin": "Sansevieria sp.", "frekuensiSiram": "1-2 kali seminggu", "kebutuhanCahaya": "Cahaya tidak langsung", "keyakinan": 0.86}
+        else:
+            hasil = {"kategori": "Tanaman daun", "namaLatin": f"{payload.judul.title()} sp.", "frekuensiSiram": "2 kali seminggu", "kebutuhanCahaya": "Cahaya terang tidak langsung", "keyakinan": 0.82}
+        raw = json.dumps(hasil)
+    else:
+        raise HTTPException(status_code=502, detail="LLM_API_KEY belum diisi di .env")
+
+    try:
+        return SaranOut(**json.loads(raw))
+    except (json.JSONDecodeError, ValidationError):
+        raise HTTPException(status_code=502, detail="Keluaran AI tidak valid")
